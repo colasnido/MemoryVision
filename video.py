@@ -8,11 +8,12 @@ from pathlib import Path
 from shutil import copyfileobj
 from tempfile import NamedTemporaryFile, TemporaryDirectory
 from threading import Lock
-from typing import BinaryIO
+from typing import BinaryIO, Iterator
 from uuid import uuid4
 import json
 
 import cv2
+import numpy as np
 
 
 PHILIPPINE_TIME = timezone(timedelta(hours=8), "PHT")
@@ -38,6 +39,15 @@ class Recording:
     fps: float
     duration_seconds: float
     size_bytes: int
+
+
+@dataclass
+class SampledFrame:
+    recording: Recording
+    frame_index: int
+    observed_at: datetime
+    timestamp_estimated: bool
+    image_bgr: np.ndarray
 
 
 @contextmanager
@@ -194,3 +204,32 @@ class VideoLibrary:
         if not readable:
             raise ValueError("The first frame could not be decoded.")
         return cv2.cvtColor(frame, cv2.COLOR_BGR2RGB)
+
+    def sample_newest_first(
+        self, recording: Recording, interval_seconds: float
+    ) -> Iterator[SampledFrame]:
+        """Decode samples from the last frame backward using an FPS-based stride."""
+        path = self.path_for(recording)
+        if not path.is_file():
+            raise ValueError(f"{recording.filename} is missing from the videos folder.")
+
+        step = max(1, round(recording.fps * interval_seconds))
+        previous_offset = float("inf")
+        with _video_capture(path) as capture:
+            for index in range(recording.frame_count - 1, -1, -step):
+                if not capture.set(cv2.CAP_PROP_POS_FRAMES, index):
+                    raise ValueError(f"Could not seek to frame {index} in {recording.filename}.")
+                readable, frame = capture.read()
+                if not readable:
+                    raise ValueError(f"Could not decode frame {index} in {recording.filename}.")
+
+                offset = capture.get(cv2.CAP_PROP_POS_MSEC) / 1000
+                estimated = not (isfinite(offset) and (offset > 0 or offset == 0 and index == 0))
+                if estimated:
+                    offset = index / recording.fps
+                if offset > previous_offset:
+                    raise ValueError(f"Video timestamps are inconsistent in {recording.filename}.")
+                previous_offset = offset
+                yield SampledFrame(
+                    recording, index, recording.started_at + timedelta(seconds=offset), estimated, frame
+                )

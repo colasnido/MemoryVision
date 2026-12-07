@@ -6,11 +6,18 @@ from pathlib import Path
 import cv2
 import streamlit as st
 
+from detector import YOLOWorldDetector
+from search import SearchResult, find_latest, normalize_query
 from video import CAMERA_ROOMS, PHILIPPINE_TIME, VIDEO_EXTENSIONS, Recording, VideoLibrary
 
 
 PROJECT_DIR = Path(__file__).resolve().parent
 PAGES = ("Search", "Video Sources", "Technical Analysis")
+
+
+@st.cache_resource(show_spinner=False)
+def get_detector() -> YOLOWorldDetector:
+    return YOLOWorldDetector()
 
 
 def start_label(recording: Recording) -> str:
@@ -77,6 +84,7 @@ def show_add_form(library: VideoLibrary) -> None:
 
     st.session_state["recording_notice"] = f"Added {recording.filename} to {recording.room}."
     st.session_state["add_form_version"] = form_version + 1
+    st.session_state.pop("last_search", None)
     st.rerun()
 
 
@@ -110,6 +118,7 @@ def show_recordings(library: VideoLibrary, recordings: list[Recording]) -> None:
                 st.error(f"Could not save the changes. {exc}")
                 return
             st.session_state["recording_notice"] = "Recording details updated."
+            st.session_state.pop("last_search", None)
             st.rerun()
 
 
@@ -123,18 +132,58 @@ def show_sources(library: VideoLibrary, recordings: list[Recording]) -> None:
     show_recordings(library, recordings)
 
 
-def show_search(recording_count: int) -> None:
-    st.title("Find an object")
-    st.text_input("Object keyword", placeholder="tumbler")
-    st.button("Search", type="primary", disabled=True)
-    if recording_count:
-        st.info("Your recordings are ready. Object detection is the next development section.")
+def show_search_result(result: SearchResult) -> None:
+    if result.observation is None:
+        st.info(f"No match for “{result.query}” in the sampled frames.")
     else:
-        st.info("Add your camera clips in Video Sources to prepare for object detection.")
+        observation = result.observation
+        timestamp = observation.observed_at.astimezone(PHILIPPINE_TIME)
+        image_column, details = st.columns(2)
+        image_column.image(observation.crop_rgb, caption=result.query)
+        details.subheader(observation.recording.room)
+        details.caption(f"{observation.recording.camera_id} · {observation.recording.filename}")
+        details.markdown("**Last observed**")
+        details.write(timestamp.strftime("%b %d, %Y at %H:%M:%S PHT"))
+        if observation.timestamp_estimated:
+            details.caption("Time estimated from the recording's frame rate.")
+    st.caption(f"{result.frames_processed:,} frames analyzed · {result.duration_seconds:.2f} s scan")
+
+
+def show_search(library: VideoLibrary, recordings: list[Recording]) -> None:
+    st.title("Find an object")
+    with st.form("search_recordings"):
+        text = st.text_input("Object keyword", placeholder="tumbler", max_chars=80)
+        submitted = st.form_submit_button("Search", type="primary", disabled=not recordings)
+    if not recordings:
+        st.info("Add a camera clip in Video Sources to start searching.")
+        return
+    if submitted:
+        st.session_state.pop("last_search", None)
+        query = normalize_query(text)
+        if not query:
+            st.error("Enter a word or short description, such as “tumbler”.")
+            return
+        try:
+            with st.spinner("Searching the most recent frames first…"):
+                detector = get_detector()
+                st.session_state["last_search"] = find_latest(query, library, recordings, detector.for_query)
+        except (ImportError, OSError, ValueError, RuntimeError, cv2.error) as exc:
+            st.error(f"Could not finish the search. {exc}")
+            return
+    if result := st.session_state.get("last_search"):
+        show_search_result(result)
 
 
 def show_analysis(recordings: list[Recording]) -> None:
     st.title("Technical Analysis")
+    if result := st.session_state.get("last_search"):
+        st.subheader("Last search")
+        st.write(f"Keyword: {result.query}")
+        st.write(f"Frames analyzed: {result.frames_processed:,} · "
+                 f"Scan time: {result.duration_seconds:.2f} s")
+        if observation := result.observation:
+            st.write(f"Frame index: {observation.frame_index:,} · "
+                     f"Detection confidence: {observation.confidence:.1%}")
     st.subheader("Recording inventory")
     if not recordings:
         st.info("Add a recording to view its video metadata.")
@@ -174,7 +223,7 @@ def main() -> None:
     elif page == "Technical Analysis":
         show_analysis(recordings)
     else:
-        show_search(len(recordings))
+        show_search(library, recordings)
 
 
 if __name__ == "__main__":
