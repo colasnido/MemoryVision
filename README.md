@@ -4,17 +4,20 @@ MemoryVision is a local Streamlit app for finding the latest detected sighting o
 
 ## Run in VS Code on Windows
 
-Open the `MemoryVision` folder in VS Code. Run these commands in its PowerShell terminal using Python 3.10. If you already have Stage 1, copy the updated Python files and `requirements.txt` into your existing folder. Keep the existing `cameras.json` and `videos/` with your recordings.
+Open the `MemoryVision` folder in VS Code. Run these commands in its PowerShell terminal using Python 3.10. Keep your existing `cameras.json` and `videos/` with your recordings.
 
 ```powershell
 python -m venv .venv
+& .\.venv\Scripts\python.exe -m pip install torch torchvision --index-url https://download.pytorch.org/whl/cpu
 & .\.venv\Scripts\python.exe -m pip install -r requirements.txt
 & .\.venv\Scripts\python.exe -m pip install "git+https://github.com/ultralytics/CLIP.git"
+$env:YOLO_CONFIG_DIR = Join-Path $PWD "models"
+& .\.venv\Scripts\yolo.exe settings "weights_dir=$env:YOLO_CONFIG_DIR" sync=False
 & .\.venv\Scripts\python.exe detector.py
 & .\.venv\Scripts\python.exe run.py
 ```
 
-Skip the virtual environment setup command if your Stage 1 `.venv` already exists. Installing CLIP this way requires Git. The dependency and model setup commands need internet access. `detector.py` downloads the official `yolov8s-worldv2.pt` into `models/` when needed and runs two small CPU predictions to prepare the CLIP text encoder for later searches. Wait for “CPU setup complete” before launching the app.
+Reuse your `.venv` if it already exists. Installing CLIP from GitHub requires Git and internet access. The setup stores the YOLO-World and CLIP weights under `models/` and tests both the first keyword and a vocabulary change on the CPU. Wait for “CPU setup complete” before launching the app. After setup, run `run.py` to start the app again.
 
 Open [http://127.0.0.1:8501](http://127.0.0.1:8501) on the laptop. Use **Ctrl+C** in the terminal to stop the server.
 

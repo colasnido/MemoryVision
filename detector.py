@@ -2,6 +2,7 @@
 
 from contextlib import contextmanager
 from dataclasses import dataclass
+import os
 from pathlib import Path
 from shutil import copyfile
 from threading import Lock
@@ -22,11 +23,17 @@ class Detection:
     box: tuple[float, float, float, float]
 
 
+def configure_ultralytics() -> None:
+    os.environ.setdefault("YOLO_CONFIG_DIR", str(MODEL_PATH.parent))
+    os.environ.setdefault("YOLO_AUTOINSTALL", "false")
+
+
 class YOLOWorldDetector:
     def __init__(self, model_path: Path = MODEL_PATH, *, image_size: int = DEFAULT_IMAGE_SIZE):
         if not model_path.is_file():
             raise FileNotFoundError("YOLO-World weights are missing. Run the model setup in README.md.")
 
+        configure_ultralytics()
         from ultralytics import YOLOWorld
 
         self._model = YOLOWorld(str(model_path))
@@ -65,6 +72,7 @@ class YOLOWorldDetector:
 
 def prepare_model() -> None:
     """Download the official model if needed and initialize its CLIP text encoder."""
+    configure_ultralytics()
     from ultralytics.utils.downloads import attempt_download_asset
 
     MODEL_PATH.parent.mkdir(exist_ok=True)
