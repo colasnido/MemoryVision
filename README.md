@@ -1,6 +1,6 @@
 # MemoryVision
 
-MemoryVision is a local Streamlit app for finding the latest detected sighting of a misplaced object. Stage 2 adds CPU-based YOLO-World search to the video registry.
+MemoryVision is a local Streamlit app for finding the latest detected sighting of a misplaced object. Stage 3 uses furniture detected by YOLO-World to add location details to search results.
 
 ## Run in VS Code on Windows
 
@@ -32,8 +32,15 @@ The app stores original clips in `videos/` and their details in `cameras.json`. 
 
 1. Add a clip with a clearly visible object, such as a bottle, chair, or backpack. Add a second clip containing the same object with a later recording time to check ordering across rooms.
 2. Open **Search**, type the object's name, and select **Search**.
-3. Check the cropped object, room, and last observed time. **Technical Analysis** shows the processed-frame count, confidence, and scan time for your last search.
+3. Check the cropped object, last observed time, and estimated location. When the app finds a clear furniture reference, the location includes a label such as **Kitchen · Near the counter**. Ambiguous results show the room alone.
+4. Open **Technical Analysis** to see the object box and centroid, the detected furniture regions, and the measurements used to choose a reference.
 
 The app samples from the end of each clip, stepping back by about three seconds at a time. It compares recording start time plus elapsed video time across all clips. Where a decoder does not supply elapsed time, the app uses frame index divided by FPS and marks the result as estimated. Constant-frame-rate MP4 is recommended for repeatable demo timing.
 
-The CPU detector starts at a 0.25 confidence threshold and uses full-frame inference. Brief, small, or blurry appearances may be missed. Crops are shown in the session and discarded when it ends. Furniture-based location, crop-assisted detection, and persistent visual memory are later stages.
+The CPU detector starts at a 0.25 confidence threshold and uses full-frame inference. Brief, small, or blurry appearances may be missed. The object crop and its annotated source frame are available from the current search session.
+
+## How furniture localization works
+
+The app uses furniture boxes from the same frame as the object, so the regions can follow furniture that moves between recordings. A furniture detection qualifies at 35% confidence. The overlap measurement divides the area shared by both boxes by the object's box area. The distance measurement runs from the center of the object box to the nearest point in the furniture box, divided by the frame diagonal.
+
+The app first looks for a furniture region that covers at least half of the object box. If none qualifies, it checks regions outside the object's center that are at most 8% of the frame diagonal away. It reports the room alone if there is no match or if the top two candidates differ by less than 15 percentage points of overlap or 2 percentage points of normalized distance, respectively. These are starting thresholds for evaluation. The geometry estimates proximity in the image.

@@ -4,7 +4,7 @@ from contextlib import ExitStack, closing
 from dataclasses import dataclass
 from datetime import datetime
 from heapq import merge
-from math import ceil, floor, isfinite
+from math import ceil, floor
 from time import perf_counter
 from typing import Callable, ContextManager
 
@@ -12,6 +12,7 @@ import cv2
 import numpy as np
 
 from detector import Detection
+from spatial import SpatialResult, localize_object
 from video import Recording, SampledFrame, VideoLibrary
 
 
@@ -26,6 +27,8 @@ class Observation:
     frame_index: int
     confidence: float
     crop_rgb: np.ndarray
+    spatial: SpatialResult
+    frame_bgr: np.ndarray
 
 
 @dataclass
@@ -50,20 +53,20 @@ def _find_observation(
     )
     height, width = sample.image_bgr.shape[:2]
     for target in targets:
-        if not all(isfinite(coordinate) for coordinate in target.box):
+        spatial = localize_object(target, detections, width, height)
+        if spatial is None:
             continue
-        left, top, right, bottom = target.box
-        x1, y1 = max(0, floor(left)), max(0, floor(top))
-        x2, y2 = min(width, ceil(right)), min(height, ceil(bottom))
-        if x1 >= x2 or y1 >= y2:
-            continue
+        left, top, right, bottom = spatial.target_box
+        crop = sample.image_bgr[floor(top):ceil(bottom), floor(left):ceil(right)]
         return Observation(
             recording=sample.recording,
             observed_at=sample.observed_at,
             timestamp_estimated=sample.timestamp_estimated,
             frame_index=sample.frame_index,
             confidence=target.confidence,
-            crop_rgb=cv2.cvtColor(sample.image_bgr[y1:y2, x1:x2], cv2.COLOR_BGR2RGB),
+            crop_rgb=cv2.cvtColor(crop, cv2.COLOR_BGR2RGB),
+            spatial=spatial,
+            frame_bgr=sample.image_bgr,
         )
     return None
 

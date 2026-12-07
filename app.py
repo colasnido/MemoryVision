@@ -1,13 +1,16 @@
 """Streamlit entry point for MemoryVision."""
 
 from datetime import date, datetime
+from math import ceil, floor
 from pathlib import Path
 
 import cv2
+import numpy as np
 import streamlit as st
 
 from detector import YOLOWorldDetector
-from search import SearchResult, find_latest, normalize_query
+from search import Observation, SearchResult, find_latest, normalize_query
+from spatial import Box
 from video import CAMERA_ROOMS, PHILIPPINE_TIME, VIDEO_EXTENSIONS, Recording, VideoLibrary
 
 
@@ -140,7 +143,10 @@ def show_search_result(result: SearchResult) -> None:
         timestamp = observation.observed_at.astimezone(PHILIPPINE_TIME)
         image_column, details = st.columns(2)
         image_column.image(observation.crop_rgb, caption=result.query)
-        details.subheader(observation.recording.room)
+        location = observation.recording.room
+        if observation.spatial.match:
+            location = f"{location} · Near the {observation.spatial.match.label}"
+        details.subheader(location)
         details.caption(f"{observation.recording.camera_id} · {observation.recording.filename}")
         details.markdown("**Last observed**")
         details.write(timestamp.strftime("%b %d, %Y at %H:%M:%S PHT"))
@@ -174,6 +180,53 @@ def show_search(library: VideoLibrary, recordings: list[Recording]) -> None:
         show_search_result(result)
 
 
+def draw_box(
+    frame: np.ndarray, box: Box, label: str, color: tuple[int, int, int]
+) -> None:
+    left, top, right, bottom = box
+    start = (floor(left), floor(top))
+    end = (ceil(right) - 1, ceil(bottom) - 1)
+    cv2.rectangle(frame, start, end, color, 2)
+    cv2.putText(
+        frame, label, (start[0], max(14, start[1] - 5)),
+        cv2.FONT_HERSHEY_SIMPLEX, 0.45, color, 2, cv2.LINE_AA,
+    )
+
+
+def show_spatial_analysis(observation: Observation) -> None:
+    spatial = observation.spatial
+    frame = observation.frame_bgr.copy()
+    measurements = []
+    for number, roi in enumerate(spatial.furniture, start=1):
+        selected = roi is spatial.match
+        color = (30, 225, 30) if selected else (255, 180, 50)
+        draw_box(frame, roi.box, f"{number}. {roi.label}", color)
+        measurements.append(
+            {
+                "ROI": number,
+                "Furniture": roi.label,
+                "Confidence": f"{roi.confidence:.1%}",
+                "Contains object box": roi.box_inside,
+                "Contains centroid": roi.centroid_inside,
+                "Object overlap": f"{roi.containment:.1%}",
+                "Distance (px)": round(roi.distance_pixels, 1),
+                "Distance / diagonal": f"{roi.normalized_distance:.1%}",
+                "Selected": selected,
+            }
+        )
+
+    object_color = (235, 75, 255)
+    draw_box(frame, spatial.target_box, "Object", object_color)
+    center_x, center_y = spatial.centroid
+    cv2.circle(frame, (round(center_x), round(center_y)), 5, object_color, -1)
+    st.image(cv2.cvtColor(frame, cv2.COLOR_BGR2RGB),
+             caption="Pink marks the object and its centroid. Green marks the selected furniture.")
+    st.write(f"Object centroid (px) = ({center_x:.1f}, {center_y:.1f})")
+    st.write(spatial.explanation)
+    if measurements:
+        st.dataframe(measurements, hide_index=True, width="stretch")
+
+
 def show_analysis(recordings: list[Recording]) -> None:
     st.title("Technical Analysis")
     if result := st.session_state.get("last_search"):
@@ -184,6 +237,7 @@ def show_analysis(recordings: list[Recording]) -> None:
         if observation := result.observation:
             st.write(f"Frame index: {observation.frame_index:,} · "
                      f"Detection confidence: {observation.confidence:.1%}")
+            show_spatial_analysis(observation)
     st.subheader("Recording inventory")
     if not recordings:
         st.info("Add a recording to view its video metadata.")
