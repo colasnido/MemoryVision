@@ -1,6 +1,6 @@
 # MemoryVision
 
-MemoryVision is a local Streamlit app for finding the latest detected sighting of a misplaced object. Stage 6 adds a launch option for sharing the app on a classroom network.
+MemoryVision is a local Streamlit app for finding the latest detected sighting of a misplaced object. It can run on a classroom network and includes a CPU evaluation script.
 
 ## Run in VS Code on Windows
 
@@ -74,3 +74,47 @@ To try it, search twice for the same keyword and compare the status and time und
 The laptop runs one Streamlit process. Each browser session keeps its own last search and page controls. The process shares the recording library, SQLite memory, and one loaded YOLO-World detector. A lock covers the vocabulary change and all model calls for a search, including crop passes. **Technical Analysis** shows how long it took to acquire and prepare the detector. That time includes model loading, waiting for another search, and changing the vocabulary when required.
 
 For the class demo, try different keywords in two browsers and open **Technical Analysis** in each to see its own result. Then search the same keyword in the second browser to check shared memory. Set up the dependencies and model on the laptop ahead of time. If the phones cannot reach the laptop, restart with `run.py` and present from the laptop.
+
+## Evaluate with labeled recordings
+
+Register the clips in **Video Sources** and prepare the model as above. Make an `evaluation.json` file using your verified labels. The example below illustrates the format. Replace the filenames, boxes, and timestamp with values from your clips.
+
+```json
+[
+  {
+    "query": "tumbler",
+    "recordings": ["bedroom.mp4", "kitchen.mp4"],
+    "distance_m": 3,
+    "conditions": "Indoor light, partial occlusion",
+    "latest": {"recording": "kitchen.mp4", "observed_at": "2026-12-07T14:05:42+08:00"},
+    "frames": [
+      {"recording": "bedroom.mp4", "frame": 0, "box": null, "furniture": null},
+      {"recording": "kitchen.mp4", "frame": 90, "box": [350, 205, 381, 258], "furniture": "counter"}
+    ]
+  }
+]
+```
+
+Use zero-based frame indices and pixel boxes in `[left, top, right, bottom]` order. Use a unique filename or the recording ID from `cameras.json`. Include frames where the object is absent and frames where it is visible. Set `furniture` to `null` for a room-only label. Check the entire set of clips in a case to label the latest visible sighting, and use `"latest": null` when the object is absent throughout. Choose cases at different distances and keep the clip set and labels fixed when comparing settings.
+
+```powershell
+& .\.venv\Scripts\python.exe evaluate.py evaluation.json --output results-default.json
+& .\.venv\Scripts\python.exe evaluate.py evaluation.json --full-frame-only --output results-full-frame.json
+& .\.venv\Scripts\python.exe evaluate.py evaluation.json --cache --output results-cache.json
+```
+
+| Change to test | Switch |
+| --- | --- |
+| Fixed vocabulary | `--fixed-vocabulary bottle wallet "cell phone" umbrella keys backpack` |
+| Static furniture references | `--static-roi` |
+| Oldest-first search | `--forward` |
+| Sampling interval | `--interval 1`, `--interval 3`, `--interval 5`, or `--interval 10` |
+| CPU inference resolution | `--imgsz 320` or `--imgsz 640` |
+
+For the static comparison, include footage before and after a rearrangement from the same camera position and resolution. The benchmark freezes furniture boxes from the first frame of the earliest selected clip per camera. This switch affects localization, while furniture crops still come from current frames. The forward search checks every sample because it must identify the latest hit. Both search directions use the same sample indices.
+
+Frame detection uses a 0.50 intersection-over-union threshold. Precision is TP ÷ (TP + FP), recall is TP ÷ (TP + FN), and F1 is 2TP ÷ (2TP + FP + FN). Furniture accuracy uses correctly detected objects as its denominator and includes correctly returning room alone. Latest-sighting accuracy requires the same recording and a timestamp within one second by default, or a correctly empty result on a negative case. Timestamp MAE averages the absolute timestamp error among results from the expected recording. The report includes sample counts, CPU search times, and distance groups. Model loading is timed separately from search.
+
+The cache experiment uses temporary SQLite and evidence files for each case. Its actual storage includes the database and any saved images. Compare it with the estimated size of keeping every sampled image from those same clips at 200 KB per JPEG. These figures exclude the original videos and model files.
+
+For the laptop timing check, measure page load from opening the app URL until the Search form appears. Use a recent known sighting for a short search and an absent target in eight minutes of footage for an exhaustive search. Repeat each run under the same settings and record whether the model was already loaded. The handoff proposes under 3 seconds for page load, 5–10 seconds for a recent sighting, under 60 seconds for the exhaustive search, under one second for a cache hit, and under 100 ms for localization. Compare those targets with your measured results.

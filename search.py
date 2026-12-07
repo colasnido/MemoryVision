@@ -35,6 +35,7 @@ class Observation:
     spatial: SpatialResult
     frame_bgr: np.ndarray
     source_crop: Box | None = None
+    localization_seconds: float = 0.0
 
 
 @dataclass
@@ -114,7 +115,9 @@ def _make_observation(
     sample: SampledFrame, target: Detection, detections: list[Detection], source_crop: Box | None
 ) -> Observation | None:
     height, width = sample.image_bgr.shape[:2]
+    started = perf_counter()
     spatial = localize_object(target, detections, width, height)
+    localization_seconds = perf_counter() - started
     if spatial is None:
         return None
     left, top, right, bottom = spatial.target_box
@@ -129,7 +132,28 @@ def _make_observation(
         spatial=spatial,
         frame_bgr=sample.image_bgr,
         source_crop=source_crop,
+        localization_seconds=localization_seconds,
     )
+
+
+def inspect_frame(
+    sample: SampledFrame, query: str, predict: Predict, *, use_roi: bool,
+    frozen_furniture: list[Detection] | None = None,
+) -> tuple[Observation | None, int]:
+    frame = sample.image_bgr
+    height, width = frame.shape[:2]
+    detections = predict(frame)
+    target = _best_target(detections, query, width, height)
+    source_crop = None
+    count = 0
+    if target is None and use_roi:
+        target, source_crop, count = _search_furniture_crops(frame, query, detections, predict)
+    if target is None:
+        return None, count
+    references = detections
+    if frozen_furniture is not None:
+        references = [detection for detection in frozen_furniture if detection.label != query]
+    return _make_observation(sample, target, references, source_crop), count
 
 
 def find_latest(
@@ -140,6 +164,9 @@ def find_latest(
     *,
     use_roi: bool = True,
     newer_than: datetime | None = None,
+    interval_seconds: float = SAMPLE_INTERVAL_SECONDS,
+    newest_first: bool = True,
+    frozen_furniture: dict[str, list[Detection]] | None = None,
 ) -> SearchResult:
     query = normalize_query(text)
     if not query:
@@ -150,32 +177,42 @@ def find_latest(
     crops_processed = 0
     detector_setup_seconds = 0.0
     observation = None
+    # Use the same tie break in both directions when two samples share a time.
+    recording_order = {recording.id: -i for i, recording in enumerate(recordings)}
+    best_key = None
     with ExitStack() as stack:
         predict = None
+        sample_frames = library.sample_newest_first if newest_first else library.sample_oldest_first
         streams = [
-            stack.enter_context(closing(library.sample_newest_first(recording, SAMPLE_INTERVAL_SECONDS)))
+            stack.enter_context(closing(sample_frames(recording, interval_seconds)))
             for recording in recordings
         ]
-        for sample in merge(*streams, key=lambda item: item.observed_at, reverse=True):
+        for sample in merge(*streams, key=lambda item: item.observed_at, reverse=newest_first):
             if newer_than is not None and sample.observed_at <= newer_than:
-                break
+                if newest_first:
+                    break
+                continue
             if predict is None:
                 setup_started = perf_counter()
                 predict = stack.enter_context(for_query(query))
                 detector_setup_seconds = perf_counter() - setup_started
-            frame = sample.image_bgr
-            height, width = frame.shape[:2]
             frames_processed += 1
-            detections = predict(frame)
-            target = _best_target(detections, query, width, height)
-            source_crop = None
-            if target is None and use_roi:
-                target, source_crop, count = _search_furniture_crops(frame, query, detections, predict)
-                crops_processed += count
-            if target is not None:
-                observation = _make_observation(sample, target, detections, source_crop)
-                if observation:
-                    break
+            references = None
+            if frozen_furniture is not None:
+                references = frozen_furniture.get(sample.recording.camera_id, [])
+            found, count = inspect_frame(
+                sample, query, predict, use_roi=use_roi, frozen_furniture=references
+            )
+            crops_processed += count
+            if found is None:
+                continue
+            if newest_first:
+                observation = found
+                break
+            key = (found.observed_at, recording_order[found.recording.id], found.frame_index)
+            if best_key is None or key > best_key:
+                best_key = key
+                observation = found
     return SearchResult(
         query, observation, frames_processed, perf_counter() - started,
         crops_processed=crops_processed, use_roi=use_roi,

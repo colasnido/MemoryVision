@@ -8,7 +8,7 @@ from pathlib import Path
 from shutil import copyfileobj
 from tempfile import NamedTemporaryFile, TemporaryDirectory
 from threading import Lock
-from typing import BinaryIO, Iterator
+from typing import BinaryIO, Iterable, Iterator
 from uuid import uuid4
 import json
 
@@ -48,6 +48,11 @@ class SampledFrame:
     observed_at: datetime
     timestamp_estimated: bool
     image_bgr: np.ndarray
+
+
+def sample_indices(recording: Recording, interval_seconds: float) -> range:
+    step = max(1, round(recording.fps * interval_seconds))
+    return range(recording.frame_count - 1, -1, -step)
 
 
 @contextmanager
@@ -209,14 +214,26 @@ class VideoLibrary:
         self, recording: Recording, interval_seconds: float
     ) -> Iterator[SampledFrame]:
         """Decode samples from the last frame backward using an FPS-based stride."""
+        return self.read_frames(recording, sample_indices(recording, interval_seconds), newest_first=True)
+
+    def sample_oldest_first(
+        self, recording: Recording, interval_seconds: float
+    ) -> Iterator[SampledFrame]:
+        """Use the same sampled frames in the opposite order."""
+        return self.read_frames(recording, reversed(sample_indices(recording, interval_seconds)))
+
+    def read_frames(
+        self, recording: Recording, indices: Iterable[int], *, newest_first: bool = False
+    ) -> Iterator[SampledFrame]:
         path = self.path_for(recording)
         if not path.is_file():
             raise ValueError(f"{recording.filename} is missing from the videos folder.")
 
-        step = max(1, round(recording.fps * interval_seconds))
-        previous_offset = float("inf")
+        previous_offset = None
         with _video_capture(path) as capture:
-            for index in range(recording.frame_count - 1, -1, -step):
+            for index in indices:
+                if not 0 <= index < recording.frame_count:
+                    raise ValueError(f"Frame {index} is outside {recording.filename}.")
                 if not capture.set(cv2.CAP_PROP_POS_FRAMES, index):
                     raise ValueError(f"Could not seek to frame {index} in {recording.filename}.")
                 readable, frame = capture.read()
@@ -227,8 +244,10 @@ class VideoLibrary:
                 estimated = not (isfinite(offset) and (offset > 0 or offset == 0 and index == 0))
                 if estimated:
                     offset = index / recording.fps
-                if offset > previous_offset:
-                    raise ValueError(f"Video timestamps are inconsistent in {recording.filename}.")
+                if previous_offset is not None:
+                    out_of_order = offset > previous_offset if newest_first else offset < previous_offset
+                    if out_of_order:
+                        raise ValueError(f"Video timestamps are inconsistent in {recording.filename}.")
                 previous_offset = offset
                 yield SampledFrame(
                     recording, index, recording.started_at + timedelta(seconds=offset), estimated, frame

@@ -5,12 +5,13 @@ from dataclasses import dataclass
 from pathlib import Path
 from shutil import copyfile
 from threading import Lock
-from typing import Callable, Iterator
+from typing import Callable, ContextManager, Iterator
 
 import numpy as np
 
 
 MODEL_PATH = Path(__file__).resolve().parent / "models" / "yolov8s-worldv2.pt"
+DEFAULT_IMAGE_SIZE = 640
 FURNITURE_LABELS = ("bed", "chair", "table", "cabinet", "bookshelf", "sofa", "desk", "counter")
 
 
@@ -22,20 +23,24 @@ class Detection:
 
 
 class YOLOWorldDetector:
-    def __init__(self, model_path: Path = MODEL_PATH):
+    def __init__(self, model_path: Path = MODEL_PATH, *, image_size: int = DEFAULT_IMAGE_SIZE):
         if not model_path.is_file():
             raise FileNotFoundError("YOLO-World weights are missing. Run the model setup in README.md.")
 
         from ultralytics import YOLOWorld
 
         self._model = YOLOWorld(str(model_path))
+        self._image_size = image_size
         self._active_labels: tuple[str, ...] = ()
         self._lock = Lock()
 
+    def for_query(self, query: str) -> ContextManager[Callable[[np.ndarray], list[Detection]]]:
+        return self.for_labels((query, *FURNITURE_LABELS))
+
     @contextmanager
-    def for_query(self, query: str) -> Iterator[Callable[[np.ndarray], list[Detection]]]:
+    def for_labels(self, vocabulary: tuple[str, ...]) -> Iterator[Callable[[np.ndarray], list[Detection]]]:
         """Give one search exclusive use of the model and vocabulary."""
-        labels = tuple(dict.fromkeys((query, *FURNITURE_LABELS)))
+        labels = tuple(dict.fromkeys(vocabulary))
         with self._lock:
             if labels != self._active_labels:
                 self._active_labels = ()
@@ -45,7 +50,7 @@ class YOLOWorldDetector:
 
     def _predict(self, frame_bgr: np.ndarray) -> list[Detection]:
         result = self._model.predict(
-            source=frame_bgr, imgsz=640, conf=0.25, device="cpu", verbose=False
+            source=frame_bgr, imgsz=self._image_size, conf=0.25, device="cpu", verbose=False
         )[0]
         boxes = result.boxes
         if boxes is None:
