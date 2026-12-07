@@ -3,12 +3,14 @@
 from datetime import date, datetime
 from math import ceil, floor
 from pathlib import Path
+import sqlite3
 
 import cv2
 import numpy as np
 import streamlit as st
 
 from detector import YOLOWorldDetector
+from memory import VisualMemory
 from search import Observation, SearchResult, find_latest, normalize_query
 from spatial import Box
 from video import CAMERA_ROOMS, PHILIPPINE_TIME, VIDEO_EXTENSIONS, Recording, VideoLibrary
@@ -21,6 +23,10 @@ PAGES = ("Search", "Video Sources", "Technical Analysis")
 @st.cache_resource(show_spinner=False)
 def get_detector() -> YOLOWorldDetector:
     return YOLOWorldDetector()
+
+
+def detector_for_query(query: str):
+    return get_detector().for_query(query)
 
 
 def start_label(recording: Recording) -> str:
@@ -152,7 +158,10 @@ def show_search_result(result: SearchResult) -> None:
         details.write(timestamp.strftime("%b %d, %Y at %H:%M:%S PHT"))
         if observation.timestamp_estimated:
             details.caption("Time estimated from the recording's frame rate.")
-    st.caption(f"{result.frames_processed:,} frames analyzed · {result.duration_seconds:.2f} s scan")
+    if getattr(result, "cache_status", "") == "Cache hit":
+        st.caption(f"Loaded from visual memory in {result.duration_seconds:.2f} s")
+    else:
+        st.caption(f"{result.frames_processed:,} frames analyzed · {result.duration_seconds:.2f} s")
 
 
 def show_search(library: VideoLibrary, recordings: list[Recording]) -> None:
@@ -161,6 +170,7 @@ def show_search(library: VideoLibrary, recordings: list[Recording]) -> None:
         text = st.text_input("Object keyword", placeholder="tumbler", max_chars=80)
         with st.expander("Search options"):
             use_roi = st.checkbox("Try furniture crops for small objects", value=True)
+            use_memory = st.checkbox("Use saved visual memory", value=True)
         submitted = st.form_submit_button("Search", type="primary", disabled=not recordings)
     if not recordings:
         st.info("Add a camera clip in Video Sources to start searching.")
@@ -172,12 +182,14 @@ def show_search(library: VideoLibrary, recordings: list[Recording]) -> None:
             st.error("Enter a word or short description, such as “tumbler”.")
             return
         try:
-            with st.spinner("Searching the most recent frames first…"):
-                detector = get_detector()
-                st.session_state["last_search"] = find_latest(
-                    query, library, recordings, detector.for_query, use_roi=use_roi
-                )
-        except (ImportError, OSError, ValueError, RuntimeError, cv2.error) as exc:
+            with st.spinner("Checking visual memory and recordings…"):
+                if use_memory:
+                    memory = VisualMemory(library.project_dir)
+                    result = memory.search(query, library, detector_for_query, use_roi=use_roi)
+                else:
+                    result = find_latest(query, library, recordings, detector_for_query, use_roi=use_roi)
+                st.session_state["last_search"] = result
+        except (ImportError, OSError, ValueError, RuntimeError, cv2.error, sqlite3.Error) as exc:
             st.error(f"Could not finish the search. {exc}")
             return
     if result := st.session_state.get("last_search"):
@@ -238,14 +250,20 @@ def show_spatial_analysis(observation: Observation) -> None:
 
 def show_analysis(recordings: list[Recording]) -> None:
     st.title("Technical Analysis")
+    try:
+        size = VisualMemory(PROJECT_DIR).storage_bytes()
+        st.caption(f"Visual memory storage: {size:,} bytes")
+    except OSError as exc:
+        st.caption(f"Could not measure visual memory storage. {exc}")
     if result := st.session_state.get("last_search"):
         st.subheader("Last search")
         st.write(f"Keyword: {result.query}")
+        st.write(f"Visual memory: {getattr(result, 'cache_status', 'Fresh search')}")
         mode = "Full frame with furniture crops" if getattr(result, "use_roi", False) else "Full frame only"
         st.write(f"Search mode: {mode}")
         st.write(f"Frames analyzed: {result.frames_processed:,} · "
                  f"Crops analyzed: {getattr(result, 'crops_processed', 0):,} · "
-                 f"Scan time: {result.duration_seconds:.2f} s")
+                 f"Search time: {result.duration_seconds:.2f} s")
         if observation := result.observation:
             method = "Furniture crop" if getattr(observation, "source_crop", None) else "Full frame"
             st.write(f"Detected using: {method}")

@@ -1,6 +1,6 @@
 # MemoryVision
 
-MemoryVision is a local Streamlit app for finding the latest detected sighting of a misplaced object. Stage 4 can search furniture crops when the full frame yields a weak or missing detection.
+MemoryVision is a local Streamlit app for finding the latest detected sighting of a misplaced object. Stage 5 saves the latest sighting and reviews new footage on repeat searches.
 
 ## Run in VS Code on Windows
 
@@ -37,7 +37,7 @@ The app stores original clips in `videos/` and their details in `cameras.json`. 
 
 The app samples from the end of each clip, stepping back by about three seconds at a time. It compares recording start time plus elapsed video time across all clips. Where a decoder does not supply elapsed time, the app uses frame index divided by FPS and marks the result as estimated. Constant-frame-rate MP4 is recommended for repeatable demo timing.
 
-The CPU detector returns candidates starting at 25% confidence. A search accepts target detections starting at 35% in both search modes. Brief, small, or blurry appearances may be missed. The object crop and its annotated source frame are available from the current search session.
+The CPU detector returns candidates starting at 25% confidence. A search accepts target detections starting at 35% in both search modes. Brief, small, or blurry appearances may be missed.
 
 ## How furniture localization works
 
@@ -49,4 +49,12 @@ The app first looks for a furniture region that covers at least half of the obje
 
 With **Try furniture crops for small objects** enabled under **Search options**, the app tries up to three furniture crops for each frame where the full-frame pass yields no accepted target. It starts with the highest-confidence furniture and adds 10% padding on each side, clipped to the image. It chooses the strongest accepted crop detection and adds the crop's offset to the coordinates so localization still uses the original frame.
 
-For a comparison, search for the same small object on the same recordings with the option on and off. In **Technical Analysis**, record the detection method, sampled frames, crop passes, and scan time for each search. The yellow outline shows which crop produced the result. The confidence threshold, padding, and crop limit are starting settings for the classroom experiment.
+For a comparison, turn off **Use saved visual memory** and search for the same small object on the same recordings with the furniture crop option on and off. In **Technical Analysis**, record the detection method, sampled frames, crop passes, and search time for each run. The yellow outline shows which crop produced the result. The confidence threshold, padding, and crop limit are starting settings for the classroom experiment.
+
+## Visual memory
+
+With **Use saved visual memory** enabled, the app keeps one entry per normalized keyword in `memory.db`. A sighting saves two JPEGs in `evidence/`, the object crop and the source frame for Technical Analysis. A search with no match saves coverage alone.
+
+When the recordings and search mode match the saved entry, a repeated search loads the result without running the detector. If clips are added or edited, the app checks the new or changed recordings for sampled frames newer than the saved sighting. A newer hit replaces the saved sighting and its images. If there is no newer hit, the app keeps the previous sighting. Changing search modes or editing the recording that supplied the saved sighting rebuilds that keyword's memory.
+
+To try it, search twice for the same keyword and compare the status and time under **Technical Analysis**. Then add a short recording with a later start time and search again. Technical Analysis also displays the bytes used by the database and evidence images. Keep `memory.db` and `evidence/` together if you move the app.

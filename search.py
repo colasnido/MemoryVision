@@ -45,6 +45,7 @@ class SearchResult:
     duration_seconds: float
     crops_processed: int = 0
     use_roi: bool = False
+    cache_status: str = "Fresh search"
 
 
 def normalize_query(text: str) -> str:
@@ -137,6 +138,7 @@ def find_latest(
     for_query: Callable[[str], ContextManager[Predict]],
     *,
     use_roi: bool = True,
+    newer_than: datetime | None = None,
 ) -> SearchResult:
     query = normalize_query(text)
     if not query:
@@ -147,14 +149,16 @@ def find_latest(
     crops_processed = 0
     observation = None
     with ExitStack() as stack:
-        if not recordings:
-            return SearchResult(query, None, 0, perf_counter() - started, use_roi=use_roi)
-        predict = stack.enter_context(for_query(query))
+        predict = None
         streams = [
             stack.enter_context(closing(library.sample_newest_first(recording, SAMPLE_INTERVAL_SECONDS)))
             for recording in recordings
         ]
         for sample in merge(*streams, key=lambda item: item.observed_at, reverse=True):
+            if newer_than is not None and sample.observed_at <= newer_than:
+                break
+            if predict is None:
+                predict = stack.enter_context(for_query(query))
             frame = sample.image_bgr
             height, width = frame.shape[:2]
             frames_processed += 1
