@@ -159,6 +159,8 @@ def show_search(library: VideoLibrary, recordings: list[Recording]) -> None:
     st.title("Find an object")
     with st.form("search_recordings"):
         text = st.text_input("Object keyword", placeholder="tumbler", max_chars=80)
+        with st.expander("Search options"):
+            use_roi = st.checkbox("Try furniture crops for small objects", value=True)
         submitted = st.form_submit_button("Search", type="primary", disabled=not recordings)
     if not recordings:
         st.info("Add a camera clip in Video Sources to start searching.")
@@ -172,7 +174,9 @@ def show_search(library: VideoLibrary, recordings: list[Recording]) -> None:
         try:
             with st.spinner("Searching the most recent frames first…"):
                 detector = get_detector()
-                st.session_state["last_search"] = find_latest(query, library, recordings, detector.for_query)
+                st.session_state["last_search"] = find_latest(
+                    query, library, recordings, detector.for_query, use_roi=use_roi
+                )
         except (ImportError, OSError, ValueError, RuntimeError, cv2.error) as exc:
             st.error(f"Could not finish the search. {exc}")
             return
@@ -196,6 +200,9 @@ def draw_box(
 def show_spatial_analysis(observation: Observation) -> None:
     spatial = observation.spatial
     frame = observation.frame_bgr.copy()
+    source_crop = getattr(observation, "source_crop", None)
+    if source_crop is not None:
+        draw_box(frame, source_crop, "Search crop", (0, 230, 255))
     measurements = []
     for number, roi in enumerate(spatial.furniture, start=1):
         selected = roi is spatial.match
@@ -219,8 +226,10 @@ def show_spatial_analysis(observation: Observation) -> None:
     draw_box(frame, spatial.target_box, "Object", object_color)
     center_x, center_y = spatial.centroid
     cv2.circle(frame, (round(center_x), round(center_y)), 5, object_color, -1)
-    st.image(cv2.cvtColor(frame, cv2.COLOR_BGR2RGB),
-             caption="Pink marks the object and its centroid. Green marks the selected furniture.")
+    caption = "Pink marks the object and its centroid. Green marks the selected furniture."
+    if source_crop is not None:
+        caption += " Yellow marks the crop used for detection."
+    st.image(cv2.cvtColor(frame, cv2.COLOR_BGR2RGB), caption=caption)
     st.write(f"Object centroid (px) = ({center_x:.1f}, {center_y:.1f})")
     st.write(spatial.explanation)
     if measurements:
@@ -232,9 +241,14 @@ def show_analysis(recordings: list[Recording]) -> None:
     if result := st.session_state.get("last_search"):
         st.subheader("Last search")
         st.write(f"Keyword: {result.query}")
+        mode = "Full frame with furniture crops" if getattr(result, "use_roi", False) else "Full frame only"
+        st.write(f"Search mode: {mode}")
         st.write(f"Frames analyzed: {result.frames_processed:,} · "
+                 f"Crops analyzed: {getattr(result, 'crops_processed', 0):,} · "
                  f"Scan time: {result.duration_seconds:.2f} s")
         if observation := result.observation:
+            method = "Furniture crop" if getattr(observation, "source_crop", None) else "Full frame"
+            st.write(f"Detected using: {method}")
             st.write(f"Frame index: {observation.frame_index:,} · "
                      f"Detection confidence: {observation.confidence:.1%}")
             show_spatial_analysis(observation)

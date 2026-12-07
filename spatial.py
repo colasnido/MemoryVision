@@ -46,6 +46,14 @@ def clip_box(box: Box, width: int, height: int) -> Box | None:
     return left, top, right, bottom
 
 
+def furniture_box(detection: Detection, width: int, height: int) -> Box | None:
+    if detection.label not in FURNITURE_LABELS:
+        return None
+    if not isfinite(detection.confidence) or detection.confidence < MIN_FURNITURE_CONFIDENCE:
+        return None
+    return clip_box(detection.box, width, height)
+
+
 def choose_furniture(furniture: list[FurnitureROI]) -> tuple[FurnitureROI | None, str]:
     if not furniture:
         return None, "No usable furniture was detected in this frame."
@@ -92,11 +100,9 @@ def localize_object(
     frame_diagonal = hypot(width, height)
     furniture = []
     for detection in detections:
-        if detection is target or detection.label not in FURNITURE_LABELS:
+        if detection is target:
             continue
-        if not isfinite(detection.confidence) or detection.confidence < MIN_FURNITURE_CONFIDENCE:
-            continue
-        box = clip_box(detection.box, width, height)
+        box = furniture_box(detection, width, height)
         if box is None:
             continue
 
