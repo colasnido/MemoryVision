@@ -34,7 +34,7 @@ class YOLOWorldDetector:
 
     @contextmanager
     def for_query(self, query: str) -> Iterator[Callable[[np.ndarray], list[Detection]]]:
-        """Keep the same vocabulary for all frames in this search."""
+        """Give one search exclusive use of the model and vocabulary."""
         labels = tuple(dict.fromkeys((query, *FURNITURE_LABELS)))
         with self._lock:
             if labels != self._active_labels:

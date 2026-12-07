@@ -182,7 +182,7 @@ def show_search(library: VideoLibrary, recordings: list[Recording]) -> None:
             st.error("Enter a word or short description, such as “tumbler”.")
             return
         try:
-            with st.spinner("Checking visual memory and recordings…"):
+            with st.spinner("Checking recordings. Searches that need the detector run one at a time…"):
                 if use_memory:
                     memory = VisualMemory(library.project_dir)
                     result = memory.search(query, library, detector_for_query, use_roi=use_roi)
@@ -264,6 +264,9 @@ def show_analysis(recordings: list[Recording]) -> None:
         st.write(f"Frames analyzed: {result.frames_processed:,} · "
                  f"Crops analyzed: {getattr(result, 'crops_processed', 0):,} · "
                  f"Search time: {result.duration_seconds:.2f} s")
+        if result.frames_processed:
+            setup_seconds = getattr(result, "detector_setup_seconds", 0.0)
+            st.caption(f"Detector setup and wait: {setup_seconds:.2f} s")
         if observation := result.observation:
             method = "Furniture crop" if getattr(observation, "source_crop", None) else "Full frame"
             st.write(f"Detected using: {method}")

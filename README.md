@@ -1,6 +1,6 @@
 # MemoryVision
 
-MemoryVision is a local Streamlit app for finding the latest detected sighting of a misplaced object. Stage 5 saves the latest sighting and reviews new footage on repeat searches.
+MemoryVision is a local Streamlit app for finding the latest detected sighting of a misplaced object. Stage 6 adds a launch option for sharing the app on a classroom network.
 
 ## Run in VS Code on Windows
 
@@ -11,12 +11,12 @@ python -m venv .venv
 & .\.venv\Scripts\python.exe -m pip install -r requirements.txt
 & .\.venv\Scripts\python.exe -m pip install "git+https://github.com/ultralytics/CLIP.git"
 & .\.venv\Scripts\python.exe detector.py
-& .\.venv\Scripts\python.exe -m streamlit run app.py --server.address 127.0.0.1
+& .\.venv\Scripts\python.exe run.py
 ```
 
 Skip the virtual environment setup command if your Stage 1 `.venv` already exists. Installing CLIP this way requires Git. The dependency and model setup commands need internet access. `detector.py` downloads the official `yolov8s-worldv2.pt` into `models/` when needed and runs two small CPU predictions to prepare the CLIP text encoder for later searches. Wait for “CPU setup complete” before launching the app.
 
-Open [http://127.0.0.1:8501](http://127.0.0.1:8501) if a browser tab doesn't open. Use **Ctrl+C** in the terminal to stop the server.
+Open [http://127.0.0.1:8501](http://127.0.0.1:8501) on the laptop. Use **Ctrl+C** in the terminal to stop the server.
 
 ## Add your clips
 
@@ -58,3 +58,19 @@ With **Use saved visual memory** enabled, the app keeps one entry per normalized
 When the recordings and search mode match the saved entry, a repeated search loads the result without running the detector. If clips are added or edited, the app checks the new or changed recordings for sampled frames newer than the saved sighting. A newer hit replaces the saved sighting and its images. If there is no newer hit, the app keeps the previous sighting. Changing search modes or editing the recording that supplied the saved sighting rebuilds that keyword's memory.
 
 To try it, search twice for the same keyword and compare the status and time under **Technical Analysis**. Then add a short recording with a later start time and search again. Technical Analysis also displays the bytes used by the database and evidence images. Keep `memory.db` and `evidence/` together if you move the app.
+
+## Share the app on a local network
+
+1. Connect the laptop and phones to the same smartphone hotspot, classroom Wi-Fi, or portable router. The network needs to allow devices to communicate with each other.
+2. Run `ipconfig` in PowerShell and find the laptop's IPv4 address under the adapter connected to that network.
+3. Stop the laptop-only instance. Start the app with the laptop's address in place of the example below.
+
+   ```powershell
+   & .\.venv\Scripts\python.exe run.py --lan 192.168.1.25
+   ```
+
+4. On the laptop and phones, open `http://192.168.1.25:8501` using the same address. Use authorized demo clips because everyone connected to the app can search and view evidence from the shared library.
+
+The laptop runs one Streamlit process. Each browser session keeps its own last search and page controls. The process shares the recording library, SQLite memory, and one loaded YOLO-World detector. A lock covers the vocabulary change and all model calls for a search, including crop passes. **Technical Analysis** shows how long it took to acquire and prepare the detector. That time includes model loading, waiting for another search, and changing the vocabulary when required.
+
+For the class demo, try different keywords in two browsers and open **Technical Analysis** in each to see its own result. Then search the same keyword in the second browser to check shared memory. Set up the dependencies and model on the laptop ahead of time. If the phones cannot reach the laptop, restart with `run.py` and present from the laptop.

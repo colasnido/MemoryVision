@@ -46,6 +46,7 @@ class SearchResult:
     crops_processed: int = 0
     use_roi: bool = False
     cache_status: str = "Fresh search"
+    detector_setup_seconds: float = 0.0
 
 
 def normalize_query(text: str) -> str:
@@ -147,6 +148,7 @@ def find_latest(
     started = perf_counter()
     frames_processed = 0
     crops_processed = 0
+    detector_setup_seconds = 0.0
     observation = None
     with ExitStack() as stack:
         predict = None
@@ -158,7 +160,9 @@ def find_latest(
             if newer_than is not None and sample.observed_at <= newer_than:
                 break
             if predict is None:
+                setup_started = perf_counter()
                 predict = stack.enter_context(for_query(query))
+                detector_setup_seconds = perf_counter() - setup_started
             frame = sample.image_bgr
             height, width = frame.shape[:2]
             frames_processed += 1
@@ -175,4 +179,5 @@ def find_latest(
     return SearchResult(
         query, observation, frames_processed, perf_counter() - started,
         crops_processed=crops_processed, use_roi=use_roi,
+        detector_setup_seconds=detector_setup_seconds,
     )
